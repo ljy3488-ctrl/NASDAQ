@@ -705,6 +705,7 @@ function allocChart(){
 }
 
 let addOpen=false,cashOpen=false,closedOpen=false;
+let BK={list:null,busy:false,msg:''};
 let HV={m:'total',cur:'usd'};try{Object.assign(HV,JSON.parse(localStorage.getItem('avgcost.hv'))||{})}catch(e){}
 const saveHV=()=>{try{localStorage.setItem('avgcost.hv',JSON.stringify(HV))}catch(e){}};
 const chg=(v,p)=>`<span class="chg ${cls(v)}">${v>0?'▲':v<0?'▼':''} ${Math.abs(p).toFixed(2)}%</span>`;
@@ -1249,6 +1250,13 @@ function vSet(){
     <button class="ghost" id="restoreBtn">붙여넣어 복원</button>
     <div id="restoreBox" class="stack" hidden><textarea id="restoreTxt" placeholder="복사해 둔 데이터를 붙여넣으세요"></textarea><button class="btn" id="restoreGo">복원하기</button></div>
   </div>
+  ${syncOn()&&!SY.ro?`<div class="card stack">
+    <h2 style="margin:0">자동 백업</h2>
+    <p class="note">구글 시트에 하루 한 번, 그리고 종목·공모주·거래가 줄어드는 저장 직전마다 전체 사본이 자동으로 남습니다. 문제가 생기면 여기서 되돌릴 수 있어요.</p>
+    <div class="row2"><button class="ghost" id="bkLoad" type="button">${BK.busy?'불러오는 중…':BK.list?'목록 새로고침':'백업 목록 보기'}</button><button class="ghost" id="bkNow" type="button">지금 백업</button></div>
+    ${BK.msg?`<p class="note">${esc(BK.msg)}</p>`:''}
+    ${BK.list?(BK.list.length?`<div class="list">${BK.list.map(b=>`<div class="lrow" style="cursor:default"><span class="ll"><span class="lt">${esc(b.at)}</span><span class="ls">${esc(b.kind)} · 종목 ${b.s} · 공모주 ${b.i} · 거래 ${b.t}</span></span><span class="lr"><button class="x" data-bkrestore="${esc(b.id)}">복원</button></span></div>`).join('')}</div>`:'<p class="note">아직 백업이 없습니다. 다음 저장 때 처음 만들어집니다.</p>'):''}
+  </div>`:''}
   <p class="note" style="padding:0 4px">평단은 이동평균법으로 계산합니다. 매수 수수료는 평단에 포함되고, 매도해도 남은 주식의 평단은 바뀌지 않습니다.</p>`;
 }
 
@@ -1276,6 +1284,12 @@ document.addEventListener('click',e=>{
   if(b.dataset.ipoedit!=null){const x=S.ipo[+b.dataset.ipoedit];if(!x)return;ipoEditIdx=+b.dataset.ipoedit;clearDraft('ipo');
     const set=(id,v)=>{if(v!==''&&v!=null&&v!==0)DR[id]=String(v)};set('iN',x.n);set('iD',x.d);set('iOp',x.op);set('iSp',x.sp);set('iQ',x.q);set('iF',x.f);set('iB',x.b);DR.iPl=String(x.pl);DR._e='1';saveDR();
     render();$('#ipoForm')?.scrollIntoView({block:'center'});return}
+  if(b.dataset.bkrestore){return arm(b,'정말 복원?',()=>{BK.busy=true;BK.msg='복원 중…';render();
+    api('GET',null,'&action=restore&id='+encodeURIComponent(b.dataset.bkrestore)).then(async r=>{BK.busy=false;
+      if(!r.ok){BK.msg='복원하지 못했습니다';render();return}
+      SY.dirty=false;conflict=null;saveSY();BK.list=null;BK.msg='복원했습니다. 시트 데이터를 받아오는 중…';await pull();
+      BK.msg='복원했습니다';SY.dirty=true;SY.rev=(SY.rev||0)+1;saveSY();schedulePush();render();toast('백업에서 복원했습니다')
+    }).catch(()=>{BK.busy=false;BK.msg='복원하지 못했습니다';render()})})}
   if(b.dataset.ipocancel){endIpoEdit();render();return}
   if(b.dataset.ipodel!=null)return arm(b,'확인',()=>{S.ipo.splice(+b.dataset.ipodel,1);ipoEditIdx=null;save();render();toast('삭제했습니다')});
   if(b.dataset.del!=null)return arm(b,'확인',()=>{S.stocks[S.sel].tx.splice(+b.dataset.del,1);save();render();toast('삭제했습니다')});
@@ -1312,6 +1326,10 @@ document.addEventListener('click',e=>{
     case 'syOff':SY={url:'',key:'',updated:0,dirty:false,last:0,rev:0};saveSY();conflict=null;setSync('off');render();toast('연결을 해제했습니다. 데이터는 이 기기에 남아 있습니다');break;
     case 'toggleForm':formOpen=!formOpen;render();if(formOpen)$('#txQ').focus();break;
     case 'delTk':arm(b,'한 번 더 누르면 삭제됩니다',()=>{delete S.stocks[S.sel];S.sel=null;save();go('hold');toast('종목을 삭제했습니다')});break;
+    case 'bkLoad':case 'bkNow':{if(BK.busy)break;BK.busy=true;BK.msg='';render();
+      api('GET',null,b.id==='bkNow'?'&action=backupnow':'&action=backups').then(r=>{BK.busy=false;
+        if(r.ok){BK.list=r.list||[];BK.msg=b.id==='bkNow'?'백업을 만들었습니다':''}else BK.msg=r.error==='empty'?'백업할 데이터가 없습니다':'Apps Script를 새 버전으로 배포해야 백업을 쓸 수 있어요';render()
+      }).catch(()=>{BK.busy=false;BK.msg='불러오지 못했습니다';render()});break}
     case 'cpy':{const t=JSON.stringify(S);(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast('복사했습니다')).catch(()=>{$('#restoreBox').hidden=false;$('#restoreTxt').value=t;$('#restoreTxt').select();toast('선택된 텍스트를 직접 복사하세요')});break}
     case 'restoreBtn':$('#restoreBox').hidden=!$('#restoreBox').hidden;break;
     case 'restoreGo':try{const n=JSON.parse($('#restoreTxt').value);if(!n||!n.stocks)throw 0;S=n;S.sample=false;save();go('hold');toast('복원했습니다')}catch(_){toast('형식이 맞지 않습니다')}break;
